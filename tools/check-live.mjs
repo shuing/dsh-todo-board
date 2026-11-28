@@ -41,13 +41,22 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DSH = 'C:/Users/XIAO/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/'
 const CORDIS = process.env.DSHTB_CORDIS ?? 'file:///' + DSH + 'cordis/lib/index.js'
 const TOOLS = process.env.DSHTB_TOOLS ?? 'file:///' + DSH + 'dsh-tools/lib/index.js'
+const EXECUTOR =
+  process.env.DSHTB_EXECUTOR ??
+  TOOLS.replace(/dsh-tools\/lib\/index\.js$/, 'dsh-tool-executor-native/lib/index.js')
 
 let Context
 let ToolRuntime
 let assertSupportedJsonSchema
+let NativeExecutorPlugin
 try {
   ;({ Context } = await import(CORDIS))
   ;({ ToolRuntime, assertSupportedJsonSchema } = await import(TOOLS))
+  try {
+    NativeExecutorPlugin = await import(EXECUTOR)
+  } catch (_olderDshHasBuiltInExecutor) {
+    NativeExecutorPlugin = undefined
+  }
 } catch (err) {
   console.error('SKIP: the real cordis / dsh-tools runtime is not reachable at ' + CORDIS)
   console.error('      set DSHTB_CORDIS / DSHTB_TOOLS to their lib/index.js to run this check.')
@@ -133,8 +142,8 @@ await sleep(150)
 
 assert.deepEqual(
   routes.map((r) => r.path).sort(),
-  ['/dsh-todo-board/api', '/dsh-todo-board/image'],
-  'both routes register through real service injection, not just a direct callback',
+  ['/dsh-todo-board/api', '/dsh-todo-board/events', '/dsh-todo-board/image'],
+  'all three routes register through real service injection',
 )
 assert.equal(
   sections.length,
@@ -160,7 +169,10 @@ root.plugin({
     new ToolRuntime(ctx, {})
   },
 })
-await sleep(120)
+if (NativeExecutorPlugin && typeof NativeExecutorPlugin.apply === 'function') {
+  root.plugin(NativeExecutorPlugin)
+}
+await sleep(140)
 
 const tools = root.get('tools')
 assert.equal(typeof tools?.get, 'function', 'the real ToolRuntime is up')
@@ -251,42 +263,16 @@ console.log('live-plan OK — skill and command register against real cordis, af
 // array, `oneOf` beside `properties`…). So the real validator gets the real
 // constant.
 
-const hostSource = readFileSync(join(ROOT, 'lib', 'index.js'), 'utf8')
-
-/** Evaluate one `const NAME = {…}` object literal out of the plugin source. */
-function schemaConstant(name) {
-  const marker = 'const ' + name + ' = {'
-  const start = hostSource.indexOf(marker)
-  assert.ok(start >= 0, 'found ' + name + ' in lib/index.js')
-  let depth = 0
-  for (let i = hostSource.indexOf('{', start); i < hostSource.length; i++) {
-    if (hostSource[i] === '{') depth += 1
-    else if (hostSource[i] === '}') {
-      depth -= 1
-      if (depth === 0) {
-        const text = hostSource.slice(hostSource.indexOf('{', start), i + 1)
-        // The literals reference these four module constants and nothing else.
-        return new Function(
-          'MODES', 'MAX_IMAGES_PER_TODO', 'MAX_PLAN_ITEMS', 'TOOL_STATES',
-          'return ' + text,
-        )(
-          ['remind', 'resume', 'newSession'],
-          4,
-          20,
-          ['pending', 'dispatched', 'running', 'done', 'lost'],
-        )
-      }
-    }
-  }
-  throw new Error('unbalanced braces in ' + name)
-}
-
-const parameters = schemaConstant('TOOL_PARAMETERS')
+const parameters = mod.TOOL_PARAMETERS
 assertSupportedJsonSchema(parameters)
-assertSupportedJsonSchema(schemaConstant('TOOL_OUTPUT_SCHEMA'))
+assertSupportedJsonSchema(mod.TOOL_OUTPUT_SCHEMA)
 assert.ok(
   parameters.properties.items !== undefined && parameters.properties.items.items.type === 'object',
   'the batch parameter is declared as a nested object array',
+)
+assert.ok(
+  parameters.properties.action.enum.includes('remove') && parameters.properties.parentId !== undefined,
+  'v1.0.0 tool parameters include remove action and parentId update',
 )
 
 // Negative control: without this, the two lines above would also pass if the
@@ -353,11 +339,21 @@ const caller = {
 }
 
 async function callTool(args) {
+  const callId = 'call-' + Math.random().toString(36).slice(2)
+  const signal = cancel()
+  if (NativeExecutorPlugin !== undefined) {
+    const batch = await root.get('tools').execute({
+      calls: [{ type: 'tool-use', id: callId, name: 'todo_board', arguments: JSON.stringify(args) }],
+      signal,
+      agent: caller,
+    })
+    return batch.results[0].result
+  }
   return await root.get('tools').execute({
     name: 'todo_board',
-    callId: 'call-' + Math.random().toString(36).slice(2),
+    callId,
     arguments: args,
-    signal: cancel(),
+    signal,
     agent: caller,
   })
 }

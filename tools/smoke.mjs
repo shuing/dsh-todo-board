@@ -311,11 +311,11 @@ assert.equal(registered.tool?.name, 'todo_board', 'todo_board registered')
 assert.equal(registered.tool.parameters.required[0], 'action')
 assert.equal(registered.section?.name, 'todo-board', 'prompt section registered')
 assert.equal(registered.section.order, 150)
-assert.equal(registered.routes.length, 2, 'api and image routes')
-assert.equal(registered.routes[0].path, '/dsh-todo-board/image')
-assert.equal(registered.routes[1].path, '/dsh-todo-board/api')
-const apiRoute = registered.routes[1]
-const imageRoute = registered.routes[0]
+assert.equal(registered.routes.length, 3, 'events, image and api routes')
+const apiRoute = registered.routes.find((r) => r.path === '/dsh-todo-board/api')
+const imageRoute = registered.routes.find((r) => r.path === '/dsh-todo-board/image')
+const eventsRoute = registered.routes.find((r) => r.path === '/dsh-todo-board/events')
+assert.ok(apiRoute && imageRoute && eventsRoute, 'all three routes present')
 assert.ok(
   registered.listeners.some((entry) => entry.event === 'agent/turn-stopping'),
   'turn-stopping listener registered',
@@ -1697,7 +1697,8 @@ assert.ok(
 )
 assert.ok(summarized.note.includes('已完成：runIn 字段'), 'and it is the model\'s own words')
 
-// A note the user wrote is never overwritten.
+// A note the user wrote is never overwritten: v1.0.0 preserves the user's text intact
+// and appends the handoff block beneath it (and skips entirely when handoffSummary=false).
 await registered.tool.execute(
   {
     action: 'add',
@@ -1709,9 +1710,27 @@ await registered.tool.execute(
 const writtenRow = (await registered.tool.execute({ action: 'list', dir: HANDOFF_DIR }, exec)).todos[2]
 asked = 0
 await postJson({ action: 'run', id: writtenRow.id, sessionId: '' })
-assert.equal(asked, 0, 'a note the user wrote is never replaced by a summary')
-const untouched = await handoffPanelRow(writtenRow.id)
-assert.equal(untouched.note, '我自己写的交接说明', 'and the user\'s own words survive intact')
+assert.equal(asked, 1, 'handoff summary appends cleanly without replacing user note')
+const preserved = await handoffPanelRow(writtenRow.id)
+assert.ok(preserved.note.startsWith('我自己写的交接说明'), 'the user\'s own words survive intact at top')
+assert.ok(preserved.note.includes('【自动交接摘要'), 'handoff summary is appended under marker')
+
+// Turning off handoffSummary skips LLM call completely.
+await postJson({ action: 'settings', settings: { handoffSummary: false } })
+await registered.tool.execute(
+  {
+    action: 'add',
+    dir: HANDOFF_DIR,
+    items: [{ title: '关闭交接摘要的容器', mode: 'newSession', note: '只保留用户备注' }],
+  },
+  exec,
+)
+const mutedRow = (await registered.tool.execute({ action: 'list', dir: HANDOFF_DIR }, exec)).todos[3]
+asked = 0
+await postJson({ action: 'run', id: mutedRow.id, sessionId: '' })
+assert.equal(asked, 0, 'handoffSummary=false skips calling LLM')
+assert.equal((await handoffPanelRow(mutedRow.id)).note, '只保留用户备注')
+await postJson({ action: 'settings', settings: { handoffSummary: true } })
 registered.llm = null
 registered.sessionQuery = null
 

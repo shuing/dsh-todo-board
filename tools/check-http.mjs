@@ -46,7 +46,7 @@ const ctx = {
 }
 
 mod.apply(ctx)
-assert.equal(routes.length, 2, 'both routes registered')
+assert.equal(routes.length, 3, 'api, image, and events SSE routes registered')
 
 const api = routes.find((r) => r.path === '/dsh-todo-board/api')
 const server = createServer((req, res) => {

@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.0.0 — 2026-11-28
+
+**首个 1.0 正式版：彻底修复全部 3 个遗留 GitHub Issue（#3 / #4 / #5），原生适配 DSH 0.2.2，完成前后端模块化重构、UI/UX 全面重塑、SSE 实时同步与完整工作流增强。**
+
+### 一、修复全部遗留 Issue
+
+- **修复 Issue #3（删除父级容器待办后，子待办变成不可见孤儿行）**：
+  - 删除单条容器待办（`remove`）或批量清理已验收（`clearVerified`）时，主端 `reparentChildrenOfRemoved()` 自动将所有直接/级联后代子项平滑提升到最近的仍存活父级（含跨多层链、已派生会话容器与回退至顶层会话），保证零孤儿、零静默丢失。
+  - 加载历史 `board.json` 时运行 `repairOrphans()` 自动修复旧版残留的断链孤儿项。
+  - 渲染层增加 `__unowned__` 安全兜底分组（"其他 / 未归属"），从结构上杜绝任何数据被隐藏。
+  - 删除后提供 **120 秒内存撤销栈**（`undo`），撤销时同步还原被删条目与子项原有父级关系。
+- **修复 Issue #4（`skin="theme"` 浅色主题下复选框白底白字不可见）**：
+  - 放弃脆弱的单体样式覆盖，客户端 CSS 全面重构为四层 `@layer dshtb.base, dshtb.theme, dshtb.components, dshtb.states;` 级联层，明确划分基础、主题令牌、组件与状态优先级。
+  - 使用 `color-mix(in oklab, ...)` 基于 DSH 原生 `--dsw-alias-*` 令牌生成高对比度表面与选中色，并补充 `@media (forced-colors: active)` 高对比度回退，实测浅色 DSH、深色 DSH 与独立亮色皮肤下勾选态清晰可辨。
+- **修复 Issue #5（窄屏 / 移动端缺少角落小圆点隐藏态）**：
+  - 浮窗现支持 **展开面板 → 一行停靠条（`parked`）→ 角落 38×38px 悬浮小圆点（`hidden`）** 三态循环（带未完成角标、支持拖拽并记忆停靠角，位移 < 4px 点击即可展开）。
+  - 窄视口（`< 768px`）的布局调整不再覆盖桌面端保存在 `board.json` 的浮窗几何。
+  - 交互动作与拖拽手柄补充 `:focus-within` 与 `@media (hover: none)` 触屏可见性。
+
+### 二、DSH 0.2.2 原生适配与向后兼容
+
+- **原生右侧栏 DockKit 停靠（DSH 0.2.2+）**：通过可选注入 `sidebarRightTabs` + `sidebarRight` 注册原生右侧栏页签（`dsh-todo-board:panel`），支持在浮窗与原生右侧栏之间一键切换；停靠在右侧栏时浮窗自动隐藏避免双实例，旧版 DSH（`0.1.7-rc.2 ~ 0.2.1`）自动回退纯浮窗无报错。
+- **点击会话徽章一键跳转（DSH 0.2.2+）**：可选注入 `uiWorkspace.openSession()`，点击行上的目标会话徽章或容器会话即可直接切换到对应会话。
+- **原生全局快捷键（DSH 0.2.2+）**：可选注入 `shortcuts` 注册 `Alt+Shift+T`（`todo-board.toggle`）随时呼出或隐藏 TODO 板。
+- **信任围栏 0.2.2 完全对表**：回退围栏 `lib/http.js` 同步补齐 `dsh-client-connection@0.2.2` 的 `isBindAddressAuthority`、`isSameAuthorityOrigin`、`bindHost` 与 `protocol` 校验（真机 162/162 对表通过）。
+- **移除侵入式 `Cordis Plugin` DOM 劫持**：不再用 `!important` 覆盖侧边栏 `[data-cordis-badge]` 元素，彻底消除随 DSH 升级而产生的布局冲突。
+
+### 三、实时同步与工作流升级
+
+- **SSE 实时推送 + 单往返响应**：新增受信任围栏保护的 `GET /dsh-todo-board/events`（含 25s 心跳），板子任何变更立即广播 `revision` 推送，客户端退化轮询延长至 15s 兜底；所有 `POST /dsh-todo-board/api` 写操作在响应体中直接返回最新 `snapshot`，配合前端乐观更新与非阻塞撤销 Toast，消除延迟与闪烁。
+- **队列控制与全局暂停**：新增标题/队列控制条与设置项 `settings.autoContinue`（一键暂停/恢复所有自动续跑与定时派发，暂停期间提醒通知仍正常触发）、`startQueue`（一键派发当前目录/会话首条可执行待办）与 `verifyAllDone`（一键验收所有 AI 已完成待办）。
+- **搜索与状态筛选**：面板支持按关键词实时搜索标题/备注/目录，以及按状态（全部 / 未派发 / 进行中 / 待验收 / 异常）快速筛选。
+- **紧凑快速输入器与快捷定时**：输入区默认折叠为单行紧凑形态（约 51px），展开选项抽屉可设模式、快捷定时（+15m / +1h / 明天 09:00 / 自定义时间）、工作目录与初始备注。
+- **图片附件体验与 Bug 修复**：修复 0.13.5 中多图待办删除单张图片时报错「图片需要 data 或 path」的缺陷；支持在已有待办备注区直接 `Ctrl+V` 追加截图。
+- **非破坏性交接摘要**：新增 `settings.handoffSummary` 开关（默认开启）；新会话交接自动生成的摘要改用幂等标记 `<!-- dsh-todo-board:handoff -->` 追加到备注末尾，绝不再覆盖或跳过用户已有备注。
+- **模型工具扩展**：`todo_board` 工具新增 `action="remove"`（删除待办，受审批门保护且自动重挂子项）与 `update.parentId`（调整父级容器归属并校验防成环，受审批门保护）。
+
+### 四、UI / 视觉重塑与工程化
+
+- **视觉重构**：默认切为原生跟随 DSH 主题（`theme`），另提供独立亮色皮肤（`light`）与正交的舒适/紧凑密度开关（旧版 `ticket`/`plain`/`dense` 配置自动平滑迁移）；全量替换杂乱 Unicode 符号为统一线性 SVG 图标；AI 已完成但未验收的行突出显示「✓ 验收」主操作按钮；容器子项自动去重冗余目录徽章；拖拽升级为上/中/下三区落点指示器，同时在行溢出菜单提供「上移 / 下移 / 移出父容器 / 移到当前会话」等键盘与触屏友好的显式操作。
+- **模块化架构与零依赖构建**：
+  - 宿主机拆分 9 个职责单一的模块（`lib/constants.js`、`logger.js`、`ownership.js`、`store.js`、`dispatch.js`、`scheduler.js`、`tool.js`、`http.js`、`index.js`）。
+  - 客户端拆分为 `src/client/01-*.js` ~ `11-*.js` 共 11 个模块，由零依赖脚本 `scripts/build-client.mjs` 组装并校验生成单一分发文件 `client/client.js`。
+- **发包瘦身与 CI 发布流**：`package.json#files` 精简为仅发布运行时文件与新版截图（排除 `tools/`、`src/` 等开发目录），新增 `.github/workflows/publish.yml` 支持 tag 自动校验并带 provenance 发布到 npm。
+- **测试覆盖升级**：新增 `tools/check-v1-contracts.mjs`（覆盖 Issue #3 全矩阵与撤销、多图删改、队列/暂停/一键验收/摘要、新工具动作、真实 HTTP SSE 围栏与实时推送、0.2.2 入口），升级 `tools/check-browser.mjs`（真实 Chromium CDP 验证 3 种皮肤复选框对比度、38×38 圆点、右侧栏停靠、51px 紧凑输入器与剪贴板），并在真实 DSH `0.2.2-rc.5` 运行时验证通过 `check-live`、`check-session-format`、`check-permission-derive`（90/90）与 `check-fence-parity`（162/162）。
+
 ## 0.13.5
 
 **修 issue #2：`approval: 'never'` 下写板子必然失败——但按「只看 policy」修会把沙箱绕过去。**

@@ -1,8 +1,11 @@
 {
   "name": "dsh-todo-board",
-  "version": "0.13.5",
-  "description": "跨会话 TODO 板：右上角浮窗、按工作目录分组、可拖动排序；每条待办可选「提醒 / 自动续跑 / 自动新开会话」三档执行模式，截图 Ctrl+V 直接粘贴成附图（派发时作为真正的图片发给模型），可设定本地时间到点才执行，双勾选（AI 完成 / 用户验收）—— 勾上右勾的行会移入下方独立的「已完成」列表，每条待办还能带备注并在面板内直接编辑。三套可切换的界面风格（票据 / 素白 / 紧凑）。长任务可以让模型先拆成步骤再按顺序执行（`/todo <目标>` 或直接粘模板；一次调用写入整份计划、一次审批）。AI 完成一项后自动查找同目录下一条未完成待办并继续执行；AI 改板子一律先经 DSH 原生审批框（沙箱已放开完全访问、审批档为 never 时除外），板子路由另需浏览器会话凭据。",
+  "version": "1.0.0",
+  "description": "跨会话 TODO 板（DSH 0.2.2 适配）：支持浮窗 / 一行停靠条 / 角落圆点隐藏 / DSH 原生右侧栏停靠四形态切换，原生跟随 DSH 浅深主题，快捷键 Alt+Shift+T 呼出；按会话归属与工作目录组织，支持快速输入、Ctrl+V 贴图、快捷定时、一键启动队列与全局暂停、搜索与状态筛选、点击跳转会话、SSE 实时同步、删除撤销、AI 自动续跑与新会话自动交接摘要；AI 写板严格受原生审批门与浏览器会话凭据保护。",
   "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "license": "MIT",
   "author": "sueqet",
@@ -17,10 +20,10 @@
   "engines": {
     "node": ">=22.19.0",
     "dsh": ">=0.1.7-rc.2"
-  },  "files": [
+  },
+  "files": [
     "lib",
-    "client",
-    "tools",
+    "client/client.js",
     "assets",
     "cordis.patch.yml",
     "README.md",
@@ -40,16 +43,14 @@
     "定时执行",
     "图片附件",
     "粘贴图片",
-    "剪贴板",
     "自动接续",
-    "折叠",
-    "皮肤",
-    "界面风格"
+    "右侧栏",
+    "跨会话"
   ],
   "scripts": {
-    "check": "node --check lib/index.js && node --check client/client.js",
-    "test": "node tools/smoke.mjs && node tools/client-smoke.mjs && node tools/retry-loop.mjs && node tools/check-http.mjs && node tools/check-live.mjs && node tools/check-permission-derive.mjs && node tools/check-fence-parity.mjs && node tools/check-session-format.mjs && node tools/check-template-parity.mjs",
-    "guard": "node tools/check-clamp-guard.mjs && node tools/check-row-guard.mjs && node tools/check-host-guard.mjs && node tools/check-autoreview-guard.mjs && node tools/check-nudge-settings-guard.mjs && node tools/check-approval-guard.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "check": "node scripts/build-client.mjs && node --check lib/index.js && node --check lib/constants.js && node --check lib/logger.js && node --check lib/ownership.js && node --check lib/store.js && node --check lib/dispatch.js && node --check lib/scheduler.js && node --check lib/tool.js && node --check lib/http.js && node --check client/client.js",
+    "test": "node tools/smoke.mjs && node tools/client-smoke.mjs && node tools/retry-loop.mjs && node tools/check-http.mjs && node tools/check-live.mjs && node tools/check-permission-derive.mjs && node tools/check-fence-parity.mjs && node tools/check-session-format.mjs && node tools/check-template-parity.mjs && node tools/check-v1-contracts.mjs",
     "test:browser": "node tools/check-browser.mjs"
   },
   "dsh": {
@@ -61,8 +62,6 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-theme"
       ],
       "platform": "web"
