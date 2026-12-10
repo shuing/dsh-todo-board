@@ -1,5 +1,6 @@
 # dsh-todo-board
 
+与上游区别-添加侧边栏吸附，简化提示词
 **给 DeepSeek Harness（DSH）的跨会话任务队列与验收板：一次只派一件事，AI 干完自动续跑下一件。**
 
 **A cross-session TODO queue and review board for DeepSeek Harness: hand the agent one task at a time, let it pick up the next one automatically, and close items only after your own verification.**
