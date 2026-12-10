@@ -39,6 +39,10 @@ const CSS = `
     --tb-row-py: 8px;
     --tb-fs: 13px;
     --tb-fs-sm: 11.5px;
+    /* Foreground for text/icons sitting on a saturated fill (blue / green /
+       amber). Light mode is white on #2f6bff; dark mode flips to near-black
+       because the accent itself becomes a bright blue. */
+    --tb-on-accent: #ffffff;
 
     position: fixed;
     top: 56px;
@@ -119,6 +123,44 @@ const CSS = `
     --tb-fs: 12px;
     --tb-fs-sm: 11px;
     --tb-radius: 12px;
+  }
+
+  /* --- Dark parity (DSH 0.2.2) ---
+     Two DSH dark-mode facts broke this panel:
+       1. '--dsw-alias-brand-primary' resolves to neutral-bluish-50 (#f9fafb),
+          i.e. WHITE, so every 'background: var(--tb-blue)' became a white fill
+          under a hard-coded #ffffff foreground -> 1.04:1, an invisible button.
+       2. '--dsw-alias-bg-overlay' resolves to #61666b (mid grey) while
+          '--dsw-alias-bg-layer-1' is #232324, so a mid-grey card carried near
+          black wells and '--tb-dim' text sat at 3.85:1 on its own surface.
+     Fix: bind the accent to '--dsw-alias-link' (a real blue in both themes),
+     give saturated fills '--tb-on-accent', build '--tb-blue-wash' by mixing
+     into the surface instead of 'transparent', and rebuild the surface ramp
+     as well(mist) < card(paper) < raised(haze). */
+  :is(body, html)[data-ds-dark-theme] .dshtb-root:not([data-dshtb-skin="light"]) {
+    --tb-paper: var(--dsw-alias-bg-layer-1, #232324);
+    --tb-mist: var(--dsw-alias-bg-base, #151517);
+    --tb-haze: var(--dsw-alias-bg-layer-2, #2c2c2e);
+    --tb-line: var(--dsw-alias-border-l2, #ffffff1f);
+    --tb-edge: var(--dsw-alias-border-l3, #ffffff29);
+    --tb-ink: var(--dsw-alias-label-primary, #f9fafb);
+    --tb-dim: var(--dsw-alias-label-secondary, #cfd3d6);
+    --tb-faint: var(--dsw-alias-label-tertiary, #adb2b8);
+    --tb-blue: var(--dsw-alias-link, #7aaaff);
+    --tb-blue-deep: color-mix(in oklab, var(--tb-blue) 82%, var(--tb-ink));
+    --tb-blue-wash: color-mix(in oklab, var(--tb-blue) 20%, var(--tb-paper));
+    --tb-on-accent: #0b1014;
+    --tb-ring: color-mix(in oklab, var(--tb-blue) 42%, transparent);
+    --tb-shadow: 0 18px 46px -18px rgba(0, 0, 0, .62), 0 2px 8px -2px rgba(0, 0, 0, .42);
+    --tb-lift: 0 1px 2px rgba(0, 0, 0, .55);
+  }
+
+  /* Docked into the right sidebar: hug the shell surface, keep wells one step
+     deeper than the panel so inputs still read as inset. */
+  :is(body, html)[data-ds-dark-theme] .dshtb-root[data-dshtb-docked="true"]:not([data-dshtb-skin="light"]) {
+    --tb-paper: var(--dsw-alias-bg-base, #151517);
+    --tb-mist: var(--dsw-static-neutral-bluish-1000, #0f1115);
+    --tb-haze: var(--dsw-alias-bg-layer-3, #353638);
   }
 }
 
@@ -341,7 +383,7 @@ const CSS = `
     border: 0;
     border-radius: 9px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     cursor: pointer;
     display: inline-grid;
     place-items: center;
@@ -552,7 +594,7 @@ const CSS = `
   .dshtb-qbtn-act.primary {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
 
   .dshtb-qbtn-act.paused {
@@ -928,7 +970,7 @@ const CSS = `
   .dshtb-btn-sm.primary {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
 
   .dshtb-whenpop {
@@ -1040,8 +1082,9 @@ const CSS = `
     margin: 6px var(--tb-pad-x);
     padding: 7px 10px;
     border-radius: 9px;
-    background: var(--tb-ink);
-    color: var(--tb-paper);
+    background: var(--tb-haze);
+    color: var(--tb-ink);
+    border: 1px solid var(--tb-line);
     font-size: 12px;
     box-shadow: var(--tb-lift);
     flex-shrink: 0;
@@ -1055,7 +1098,7 @@ const CSS = `
     border: 0;
     border-radius: 6px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
@@ -1154,12 +1197,12 @@ const CSS = `
     padding: 0 5px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font: 700 10px/1 ${MONO};
     display: inline-grid;
     place-items: center;
   }
-  .dshtb-badge.warn { background: var(--tb-amber); color: #ffffff; }
+  .dshtb-badge.warn { background: var(--tb-amber); color: var(--tb-on-accent); }
 
   /* Issue #5: Hidden corner mini-dot (38x38) */
   .dshtb-mini {
@@ -1190,7 +1233,7 @@ const CSS = `
     padding: 0 4px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font: 700 10px/1 ${MONO};
     display: grid;
     place-items: center;
@@ -1198,6 +1241,153 @@ const CSS = `
   }
 
   .dshtb-mini-badge.warn { background: var(--tb-amber); }
+
+  /* Edge rail (4th view mode): vertical strip hugging the left sidebar edge */
+  .dshtb-edge {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+  }
+
+  /* Hover target: the rail's 20px footprint. It stays pointer-events:none so the
+     parked bar underneath keeps receiving clicks; hover tracking is done on the
+     wrapper by geometry (see the board's pointermove listener), not by CSS. */
+  .dshtb-edge-hot {
+    position: relative;
+    width: ${EDGE_W}px;
+    height: ${EDGE_H}px;
+    flex: none;
+    pointer-events: none;
+  }
+
+  /* The rail itself accepts its own pointer events. */
+  .dshtb-edge-rail {
+    pointer-events: auto;
+  }
+
+  .dshtb-edge-hot::before {
+    content: "";
+    position: absolute;
+    top: -${EDGE_HOT}px;
+    bottom: -${EDGE_HOT}px;
+    left: 0;
+    right: -${EDGE_HOT}px;
+    transition: right .16s ease-out;
+  }
+
+  /* Expanded: extend the invisible hit area over the whole parked bar. */
+  .dshtb-edge.on .dshtb-edge-hot::before {
+    right: -340px;
+  }
+
+  .dshtb-edge-rail {
+    position: relative;
+    width: ${EDGE_W}px;
+    height: ${EDGE_H}px;
+    padding: 0;
+    border: 1px solid var(--tb-edge);
+    border-radius: 0 8px 8px 0;
+    border-left: 0;
+    background: var(--tb-paper);
+    color: var(--tb-blue);
+    box-shadow: var(--tb-shadow);
+    cursor: pointer;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: width .14s ease-out, opacity .1s ease-out, border-color .14s;
+  }
+
+  /* Hovered: the strip itself gives way — the parked bar takes over its spot. */
+  .dshtb-edge.on .dshtb-edge-rail {
+    width: 0;
+    opacity: 0;
+    border-width: 0;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .dshtb-edge-letters {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .dshtb-edge-ch {
+    font: 700 10px/1 ${MONO};
+    color: var(--tb-blue);
+  }
+
+  .dshtb-edge-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--tb-blue);
+    color: var(--tb-on-accent);
+    font: 700 9px/1 ${MONO};
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 0 2px var(--tb-paper);
+  }
+
+  .dshtb-edge-badge.warn { background: var(--tb-amber); }
+
+  .dshtb-edge-pill {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: ${PILL_H - 8}px;
+    max-width: 0;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    border: 1px solid var(--tb-edge);
+    border-radius: 0 999px 999px 0;
+    background: var(--tb-paper);
+    color: var(--tb-ink);
+    box-shadow: var(--tb-shadow);
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    text-align: left;
+    white-space: nowrap;
+    transition: max-width .16s ease-out, opacity .12s ease-out, padding .16s ease-out;
+  }
+
+  .dshtb-edge.on .dshtb-edge-pill {
+    max-width: 320px;
+    padding: 0 14px 0 10px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .dshtb-edge-pill .lbl { font: 700 11px/1 ${MONO}; color: var(--tb-blue); }
+  .dshtb-edge-pill .next {
+    min-width: 0;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--tb-dim);
+  }
 
   /* Settings view */
   .dshtb-settingsview {
@@ -1363,7 +1553,7 @@ const CSS = `
   .dshtb-fchip.on { background: var(--tb-blue-wash); color: var(--tb-blue-deep); font-weight: 600; }
 
   .dshtb-qbtn-act:hover:not(:disabled) { border-color: var(--tb-blue); color: var(--tb-blue); }
-  .dshtb-qbtn-act.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: #ffffff; }
+  .dshtb-qbtn-act.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: var(--tb-on-accent); }
   .dshtb-qbtn-act:disabled { opacity: .45; cursor: not-allowed; }
 
   .dshtb-sect:hover { color: var(--tb-blue-deep); }
@@ -1402,7 +1592,7 @@ const CSS = `
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font-size: 10px;
     font-weight: 600;
     pointer-events: none;
@@ -1414,12 +1604,12 @@ const CSS = `
   .dshtb-cb.ai.on {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
   .dshtb-cb.me.on {
     background: var(--tb-green);
     border-color: var(--tb-green);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
   .dshtb-cb.on { animation: dshtb-pop .16s ease-out; }
   @keyframes dshtb-pop {
@@ -1428,7 +1618,7 @@ const CSS = `
     100% { transform: scale(1); }
   }
 
-  .dshtb-verify-cta:hover { background: var(--tb-green); color: #ffffff; }
+  .dshtb-verify-cta:hover { background: var(--tb-green); color: var(--tb-on-accent); }
   button.dshtb-chip:hover:not(:disabled) { background: var(--tb-haze); color: var(--tb-ink); }
   .dshtb-ic:hover:not(:disabled) { background: var(--tb-paper); color: var(--tb-ink); }
   .dshtb-ic:disabled { opacity: .38; cursor: not-allowed; }
@@ -1438,11 +1628,14 @@ const CSS = `
   .dshtb-link:hover { background: var(--tb-haze); color: var(--tb-blue-deep); }
   .dshtb-resize:hover { opacity: 1; color: var(--tb-blue); }
   .dshtb-mini:hover { transform: scale(1.06); border-color: var(--tb-blue); }
+  .dshtb-edge-rail:hover { border-color: var(--tb-blue); }
+  .dshtb-edge.on .dshtb-edge-rail { border-color: var(--tb-blue); }
+  .dshtb-edge-pill:hover { background: var(--tb-haze); }
   .dshtb-logbar button.on { background: var(--tb-blue-wash); color: var(--tb-blue-deep); }
   .dshtb-logbar button:hover:not(.on) { color: var(--tb-ink); }
   .dshtb-logrow:hover { background: var(--tb-haze); }
   .dshtb-btn-sm:hover:not(:disabled) { border-color: var(--tb-blue); color: var(--tb-ink); }
-  .dshtb-btn-sm.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: #ffffff; }
+  .dshtb-btn-sm.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: var(--tb-on-accent); }
   .dshtb-btn-sm:disabled { opacity: .45; cursor: not-allowed; }
 
   /* Touch devices: reveal row actions and drag grips without requiring hover */
@@ -1464,6 +1657,8 @@ const CSS = `
     .dshtb-card,
     .dshtb-pill-wrap,
     .dshtb-mini,
+    .dshtb-edge-rail,
+    .dshtb-edge-pill,
     .dshtb-menu { border: 1.5px solid CanvasText; }
     .dshtb-cb.ai.on,
     .dshtb-cb.me.on { background: Highlight; border-color: Highlight; color: HighlightText; forced-color-adjust: none; }

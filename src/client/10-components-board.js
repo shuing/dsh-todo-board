@@ -164,9 +164,17 @@ function TodoBoard(props) {
   const initial = React.useState(initialGeometry)[0]
   const [layout, setLayout] = React.useState(initial.clamped)
   const [miniPos, setMiniPos] = React.useState(loadMiniPos)
+  const [edgeX, setEdgeX] = React.useState(sidebarRightEdge)
+  const [edgeY, setEdgeY] = React.useState(() => clampEdgeY(loadEdgeY()))
+  const [edgePeek, setEdgePeek] = React.useState(false)
   const preferredRef = React.useRef(initial.preferred)
   const layoutRef = React.useRef(initial.clamped)
   const miniPosRef = React.useRef(miniPos)
+  const edgeYRef = React.useRef(edgeY)
+  const edgeDragRef = React.useRef(null)
+  const edgePillDragRef = React.useRef(null)
+  const edgeRootRef = React.useRef(null)
+  const edgeLeaveTimerRef = React.useRef(null)
   const dragRef = React.useRef(null)
   const parkRef = React.useRef(null)
   const pillRef = React.useRef(null)
@@ -226,6 +234,7 @@ function TodoBoard(props) {
     const onShortcut = () => {
       if (docked) return
       setViewModeState((cur) => {
+        // From the edge rail the shortcut jumps straight to the full panel.
         const next = cur === 'open' ? 'hidden' : 'open'
         saveViewMode(next)
         return next
@@ -472,6 +481,315 @@ function TodoBoard(props) {
     miniPosRef.current = miniPos
   }, [miniPos])
 
+  // Edge rail: follow the host left sidebar's right edge live (resize, collapse
+  // animation, drawer toggles) without ever touching the host's own state.
+  React.useEffect(() => {
+    if (docked) return
+    let frame = null
+    let observer = null
+    let watched = null
+    let pollTimer = null
+    const sync = () => {
+      frame = null
+      const next = sidebarRightEdge()
+      setEdgeX((cur) => (cur === next ? cur : next))
+      setEdgeY((cur) => {
+        const clamped = clampEdgeY(loadEdgeY())
+        return clamped === cur ? cur : clamped
+      })
+    }
+    const schedule = () => {
+      if (frame !== null) return
+      frame = window.requestAnimationFrame(sync)
+    }
+    // Observe the sidebar column itself: the host animates grid-template-columns
+    // on the app frame, which never resizes documentElement, so watching the
+    // root would miss every collapse/expand. Re-bind when the column is replaced.
+    const bind = () => {
+      const column = document.querySelector('[class*="sidebarCol"]')
+      if (column === watched) return
+      if (observer !== null) observer.disconnect()
+      watched = column
+      if (column !== null && typeof ResizeObserver === 'function') {
+        observer = new ResizeObserver(schedule)
+        observer.observe(column)
+      }
+      schedule()
+    }
+    bind()
+    // Cheap fallback for a column that is swapped out while the observer holds
+    // the old node (host re-mount on drawer change).
+    pollTimer = window.setInterval(bind, 800)
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', schedule)
+      if (pollTimer !== null) window.clearInterval(pollTimer)
+      if (observer !== null) observer.disconnect()
+    }
+  }, [docked])
+
+  // Edge rail hover: reveal the 1-line bar on enter, collapse it once the
+  // pointer leaves the UNION of rail + bar. Geometry (not pointerenter/leave on
+  // a wrapper) is the only reliable way here: the bar is absolutely positioned,
+  // so any wrapper that contains both would also swallow the bar's clicks.
+  function clearEdgeLeave() {
+    if (edgeLeaveTimerRef.current !== null) {
+      window.clearTimeout(edgeLeaveTimerRef.current)
+      edgeLeaveTimerRef.current = null
+    }
+  }
+
+  function peekEdge(on) {
+    clearEdgeLeave()
+    if (on) {
+      setEdgePeek(true)
+      return
+    }
+    edgeLeaveTimerRef.current = window.setTimeout(() => {
+      edgeLeaveTimerRef.current = null
+      setEdgePeek(false)
+    }, EDGE_LEAVE_MS)
+  }
+
+  // Document-level pointer tracking while the rail is mounted.
+  React.useEffect(() => {
+    if (docked || viewMode !== 'edge') return
+    const onMove = (event) => {
+      const root = edgeRootRef.current
+      if (root === null) return
+      const rail = root.querySelector('.dshtb-edge-rail')
+      const pill = root.querySelector('.dshtb-edge-pill')
+      const boxes = [rail, pill].filter((el) => el !== null).map((el) => el.getBoundingClientRect())
+      if (boxes.length === 0) return
+      // Union of rail + bar, padded by EDGE_HOT vertically.
+      let left = Infinity
+      let right = -Infinity
+      let top = Infinity
+      let bottom = -Infinity
+      for (const box of boxes) {
+        if (box.width === 0) continue
+        left = Math.min(left, box.left)
+        right = Math.max(right, box.right)
+        top = Math.min(top, box.top)
+        bottom = Math.max(bottom, box.bottom)
+      }
+      if (left === Infinity) return
+      const inside =
+        event.clientX >= left - EDGE_HOT &&
+        event.clientX <= right + EDGE_HOT &&
+        event.clientY >= top - EDGE_HOT &&
+        event.clientY <= bottom + EDGE_HOT
+      peekEdge(inside)
+    }
+    document.addEventListener('pointermove', onMove, { passive: true })
+    return () => {
+      document.removeEventListener('pointermove', onMove)
+      clearEdgeLeave()
+    }
+  }, [docked, viewMode])
+
+  React.useEffect(() => {
+    return () => clearEdgeLeave()
+  }, [])
+
+  // Edge rail drag: pull it off the sidebar edge to hand the board back to the
+  // free-floating parked bar; a plain click on the revealed bar opens the panel.
+  function beginEdgeDrag(event) {
+    if (event.button !== 0) return
+    clearEdgeLeave()
+    edgeDragRef.current = {
+      active: true,
+      moved: false,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originY: edgeYRef.current,
+    }
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch (err) {
+        /* ignore in synthetic environments */
+      }
+    }
+  }
+
+  function moveEdgeDrag(event) {
+    const drag = edgeDragRef.current
+    if (drag === null || !drag.active || drag.pointerId !== event.pointerId) return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved) {
+      if (Math.abs(dx) < PARK_SLOP && Math.abs(dy) < PARK_SLOP) return
+      drag.moved = true
+    }
+    // Vertical-only while still pinned to the edge; horizontal travel is what
+    // tears the rail off, handled on pointer release.
+    const nextY = Math.min(
+      Math.max(drag.originY + dy, 8),
+      Math.max(8, window.innerHeight - EDGE_H - 8),
+    )
+    edgeYRef.current = nextY
+    setEdgeY(nextY)
+  }
+
+  function endEdgeDrag(event) {
+    const drag = edgeDragRef.current
+    if (drag === null || !drag.active) return
+    drag.active = false
+    if (!drag.moved) return
+    const dx = event.clientX - drag.startX
+    saveEdgeY(edgeYRef.current / Math.max(1, window.innerHeight))
+    if (dx > EDGE_SNAP) {
+      const target = clampParked(
+        { x: edgeX + dx, y: edgeYRef.current, w: null, h: null },
+        { width: Math.min(DEFAULT_W, window.innerWidth - 16), height: PILL_H },
+      )
+      preferredRef.current = target
+      layoutRef.current = target
+      setLayout(target)
+      saveLayout(target)
+      setViewMode('parked')
+    }
+  }
+
+  // Clicking the rail opens the full panel directly; a click that follows a real
+  // drag is swallowed so a drag never opens it by accident.
+  function edgeRailClick() {
+    const drag = edgeDragRef.current
+    if (drag !== null && drag.moved) {
+      drag.moved = false
+      return
+    }
+    setViewMode('open')
+  }
+
+  /**
+   * Collapse to the 1-line bar. The bar is clamped so it never starts left of
+   * the sidebar edge, and a board that is already hugging the edge folds into
+   * the rail instead of a bar that overlaps the sidebar.
+   */
+  function foldToParked() {
+    const edge = sidebarRightEdge()
+    const current = layoutRef.current
+    const width = Math.min(DEFAULT_W, Math.max(0, window.innerWidth - 16))
+    if (current !== null && nearSidebarEdge(current.x)) {
+      snapToEdge(current.y + 24)
+      return
+    }
+    const next = clampParked(
+      {
+        x: current !== null ? Math.max(current.x, edge) : edge + 16,
+        y: current !== null ? current.y : Math.max(8, window.innerHeight * EDGE_DEFAULT_Y),
+        w: null,
+        h: null,
+      },
+      { width, height: PILL_H },
+    )
+    preferredRef.current = next
+    layoutRef.current = next
+    setLayout(next)
+    saveLayout(next)
+    setViewMode('parked')
+  }
+
+  /** Explicit entry point: shrink the board straight into the edge rail. */
+  function pinToEdge() {
+    snapToEdge(layoutRef.current !== null ? layoutRef.current.y + 24 : window.innerHeight * EDGE_DEFAULT_Y)
+  }
+
+  /**
+   * Collapse into the edge rail at a given vertical seed. Always re-measures the
+   * sidebar edge — a stale edgeX would leave the rail floating where the dragged
+   * panel/bar used to be instead of against the sidebar.
+   */
+  function snapToEdge(seedY) {
+    setEdgeX(sidebarRightEdge())
+    setEdgeY(clampEdgeY(seedY / Math.max(1, window.innerHeight)))
+    setEdgePeek(false)
+    setViewMode('edge')
+  }
+
+  // Dragging the expanded bar itself tears it off the edge: past the slop it
+  // becomes a free-floating parked bar that follows the pointer, and releasing
+  // saves that geometry. A drag never counts as a click.
+  function beginPillDrag(event) {
+    if (event.button !== 0) return
+    clearEdgeLeave()
+    const rect = event.currentTarget.getBoundingClientRect()
+    edgePillDragRef.current = {
+      active: true,
+      moved: false,
+      pending: null,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+    }
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch (err) {
+        /* ignore in synthetic environments */
+      }
+    }
+  }
+
+  function movePillDrag(event) {
+    const drag = edgePillDragRef.current
+    if (drag === null || !drag.active || drag.pointerId !== event.pointerId) return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved) {
+      if (Math.abs(dx) < PARK_SLOP && Math.abs(dy) < PARK_SLOP) return
+      drag.moved = true
+    }
+    // Stay in edge mode for the whole drag: switching to `parked` mid-gesture
+    // unmounts this button, so the pointer capture and these handlers die and
+    // the bar freezes after the first move. The mode flips on release instead.
+    drag.pending = clampParked(
+      { x: drag.originX + dx, y: drag.originY + dy, w: null, h: null },
+      { width: drag.width, height: drag.height },
+    )
+    setEdgeX(drag.pending.x)
+    setEdgeY(drag.pending.y)
+  }
+
+  function endPillDrag() {
+    const drag = edgePillDragRef.current
+    if (drag === null || !drag.active) return
+    drag.active = false
+    if (!drag.moved) return
+    const target = drag.pending !== null ? drag.pending : null
+    clearEdgeLeave()
+    setEdgePeek(false)
+    if (target !== null) {
+      preferredRef.current = target
+      layoutRef.current = target
+      setLayout(target)
+      saveLayout(target)
+      // Released near the sidebar again: stay collapsed as the edge rail.
+      if (nearSidebarEdge(target.x)) {
+        snapToEdge(target.y + 16)
+        return
+      }
+    }
+    setViewMode('parked')
+  }
+
+  /** A click that follows a real bar drag must not open the panel. */
+  function pillClick() {
+    const drag = edgePillDragRef.current
+    if (drag !== null && drag.moved) {
+      drag.moved = false
+      return
+    }
+    setViewMode('open')
+  }
   // Floating drag / resize handlers
   function applyLayout(next) {
     const clamped = clampLayout(next)
@@ -533,8 +851,16 @@ function TodoBoard(props) {
 
   function endPointer() {
     if (dragRef.current === null) return
+    const drag = dragRef.current
     dragRef.current = null
     saveLayout(layoutRef.current)
+    // Dropped close to the host left sidebar's edge: collapse into the edge rail.
+    // Only a real drag may snap — a press without movement (e.g. the reclamp
+    // effect firing on resize) leaves the view mode untouched.
+    const moved = Math.abs(drag.origin.x - layoutRef.current.x) > 0 || Math.abs(drag.origin.y - layoutRef.current.y) > 0
+    if (moved && layoutRef.current !== null && nearSidebarEdge(layoutRef.current.x)) {
+      snapToEdge(layoutRef.current.y + 24)
+    }
   }
 
   function resetLayout() {
@@ -593,7 +919,13 @@ function TodoBoard(props) {
     const drag = parkRef.current
     if (drag === null || !drag.active) return
     drag.active = false
-    if (drag.moved) saveLayout(layoutRef.current)
+    if (drag.moved) {
+      saveLayout(layoutRef.current)
+      // Parked bar dropped near the sidebar edge snaps into the edge rail.
+      if (layoutRef.current !== null && nearSidebarEdge(layoutRef.current.x)) {
+        snapToEdge(layoutRef.current.y + 16)
+      }
+    }
   }
 
   function unparkOnClick() {
@@ -846,6 +1178,32 @@ function TodoBoard(props) {
   }
 
   // Floating-only collapsed modes (Issue #5: hidden corner mini-dot + parked 1-line bar)
+  if (!docked && viewMode === 'edge') {
+    const nextTodo = allOpenInScope.find((t) => !t.aiDone)
+    const emptyText =
+      filter === 'session' ? '当前会话已清空' : filter === 'dir' ? '当前目录已清空' : '没有未完成待办'
+    return h(EdgeRail, {
+      openCount,
+      awaitingVerify,
+      nextTitle: nextTodo ? nextTodo.title : '',
+      emptyText,
+      skin,
+      density,
+      edgeX,
+      edgeY,
+      expanded: edgePeek,
+      rootRef: edgeRootRef,
+      onPointerDown: beginEdgeDrag,
+      onPointerMove: moveEdgeDrag,
+      onPointerUp: endEdgeDrag,
+      onRailClick: edgeRailClick,
+      onClick: pillClick,
+      onPillPointerDown: beginPillDrag,
+      onPillPointerMove: movePillDrag,
+      onPillPointerUp: endPillDrag,
+    })
+  }
+
   if (!docked && viewMode === 'hidden') {
     const nextTodo = allOpenInScope.find((t) => !t.aiDone)
     return h(MiniDot, {
@@ -883,6 +1241,7 @@ function TodoBoard(props) {
       onPointerUp: endParkDrag,
       onClick: unparkOnClick,
       onHideToMini: () => setViewMode('hidden'),
+      onPinEdge: pinToEdge,
     })
   }
 
@@ -1017,9 +1376,22 @@ function TodoBoard(props) {
                   className: 'dshtb-toolbtn dshtb-fold',
                   title: '折叠为一行停靠条',
                   'aria-label': '折叠为一行停靠条',
-                  onClick: () => setViewMode('parked'),
+                  onClick: foldToParked,
                 },
                 Icons.collapseBar(14),
+              )
+            : null,
+          !docked
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshtb-toolbtn dshtb-pin-left',
+                  title: '贴到左侧栏（收成竖条，鼠标靠近展开）',
+                  'aria-label': '贴到左侧栏',
+                  onClick: () => pinToEdge(),
+                },
+                Icons.edgeRail(14),
               )
             : null,
           !docked

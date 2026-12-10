@@ -83,6 +83,12 @@ const Icons = {
     ]),
   collapseBar: (s = 14) =>
     svgIcon(s, [h('path', { key: 'p', d: 'M3.5 8h9' })], { strokeWidth: 1.9 }),
+  edgeRail: (s = 14) =>
+    svgIcon(s, [
+      h('rect', { key: 'r', x: 2.4, y: 2.8, width: 11.2, height: 10.4, rx: 2 }),
+      h('rect', { key: 'f', x: 3.4, y: 5.2, width: 2.4, height: 5.6, rx: 0.8, fill: 'currentColor', stroke: 'none' }),
+      h('path', { key: 'l', d: 'M8.6 6.2h3.6M8.6 8h3.6M8.6 9.8h3.6' }),
+    ]),
   miniDot: (s = 14) =>
     svgIcon(s, [
       h('path', { key: 'a', d: 'M4 4l3.5 3.5M7.5 4.5v3h-3' }),

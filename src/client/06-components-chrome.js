@@ -1,4 +1,107 @@
-// Floating chrome components: MiniDot (Issue #5), ParkedPill, UndoToast, Lightbox.
+// Floating chrome components: MiniDot (Issue #5), ParkedPill, EdgeRail, UndoToast, Lightbox.
+
+/**
+ * Vertical strip parked against the host left sidebar's right edge.
+ *
+ * Collapsed: only the stacked letters T/O/D/O plus an open-count badge.
+ * Hover (rail body or its hot zone): the 1-line parked bar slides out to the
+ * right; leaving that zone collapses it again. Dragging the rail off the edge
+ * hands the board back to the free-floating parked bar.
+ */
+function EdgeRail(props) {
+  const {
+    openCount,
+    awaitingVerify,
+    nextTitle,
+    emptyText,
+    skin,
+    density,
+    edgeX,
+    edgeY,
+    expanded,
+    rootRef,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onRailClick,
+    onClick,
+    onPillPointerDown,
+    onPillPointerMove,
+    onPillPointerUp,
+  } = props
+
+  const titleText =
+    'TODO 板（已贴边）· 鼠标靠近展开停靠条 · 拖动可移开\n' +
+    '未验收 ' + openCount + (awaitingVerify > 0 ? ' · 待验 ' + awaitingVerify : '') +
+    (nextTitle ? '\n下一条：' + nextTitle : '\n' + emptyText)
+
+  const letters = ['T', 'O', 'D', 'O'].map((ch, i) =>
+    h('span', { key: 'l' + i, className: 'dshtb-edge-ch' }, ch),
+  )
+
+  return h(
+    'div',
+    {
+      className: 'dshtb-root',
+      'data-dshtb-skin': skin,
+      'data-dshtb-density': density,
+      ref: rootRef,
+      style: { left: edgeX + 'px', top: edgeY + 'px', right: 'auto', bottom: 'auto', width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none' },
+    },
+    h(
+      'div',
+      { className: 'dshtb-edge' + (expanded ? ' on' : '') },
+      // Hover is tracked geometrically on document pointermove (rail ∪ bar), so
+      // this wrapper carries no enter/leave handlers — it only hosts the rail.
+      h(
+        'div',
+        { className: 'dshtb-edge-hot' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshtb-edge-rail',
+            title: titleText,
+            'aria-label': 'TODO 板（已贴边）· 未验收 ' + openCount + ' 条',
+            'aria-expanded': expanded ? 'true' : 'false',
+            onPointerDown,
+            onPointerMove,
+            onPointerUp,
+            onPointerCancel: onPointerUp,
+            onClick: onRailClick,
+          },
+          h('span', { className: 'dshtb-edge-letters' }, letters),
+          openCount > 0
+            ? h(
+                'span',
+                { className: 'dshtb-edge-badge' + (awaitingVerify > 0 ? ' warn' : '') },
+                openCount > 99 ? '99+' : String(openCount),
+              )
+            : null,
+        ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshtb-edge-pill',
+          title: 'TODO 板 · 点击展开面板 · 拖动移开',
+          'aria-label': '展开 TODO 板面板',
+          tabIndex: expanded ? 0 : -1,
+          onPointerDown: onPillPointerDown,
+          onPointerMove: onPillPointerMove,
+          onPointerUp: onPillPointerUp,
+          onPointerCancel: onPillPointerUp,
+          onClick,
+        },
+        h('span', { className: 'lbl' }, 'TODO'),
+        h('span', { className: 'dshtb-badge' + (awaitingVerify > 0 ? ' warn' : '') }, String(openCount)),
+        h('span', { className: 'next' }, nextTitle ? '下一条 · ' + nextTitle : emptyText),
+        awaitingVerify > 0 ? h('span', { className: 'dshtb-badge warn' }, '待验 ' + awaitingVerify) : null,
+      ),
+    ),
+  )
+}
 
 function MiniDot(props) {
   const {
@@ -143,6 +246,7 @@ function ParkedPill(props) {
     onPointerUp,
     onClick,
     onHideToMini,
+    onPinEdge,
   } = props
 
   const rootStyle =
@@ -188,6 +292,17 @@ function ParkedPill(props) {
         h('span', { className: 'dshtb-badge' + (awaitingVerify > 0 ? ' warn' : '') }, String(openCount)),
         h('span', { className: 'next' }, nextTitle ? '下一条 · ' + nextTitle : emptyText),
         awaitingVerify > 0 ? h('span', { className: 'dshtb-badge warn' }, '待验 ' + awaitingVerify) : null,
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshtb-toolbtn dshtb-pin-left',
+          title: '贴到左侧栏',
+          'aria-label': '贴到左侧栏',
+          onClick: onPinEdge,
+        },
+        Icons.edgeRail(13),
       ),
       h(
         'button',

@@ -46,19 +46,33 @@ function saveDensity(id) {
   storageSet(DENSITY_KEY, isDensity(id) ? id : 'comfortable')
 }
 
-/** View mode for floating panel: 'open' | 'parked' | 'hidden' (Issue #5). */
+/** View mode for floating panel: 'open' | 'parked' | 'hidden' | 'edge'. */
 function loadViewMode() {
   const raw = storageGet(VIEW_MODE_KEY)
-  if (raw === 'open' || raw === 'parked' || raw === 'hidden') return raw
+  if (raw === 'open' || raw === 'parked' || raw === 'hidden' || raw === 'edge') return raw
   if (storageGet(LEGACY_HIDDEN_KEY) === '1' || storageGet(LEGACY_HIDDEN_KEY) === 'true') return 'hidden'
   return 'open'
 }
 
 function saveViewMode(mode) {
-  const valid = mode === 'parked' || mode === 'hidden' ? mode : 'open'
+  const valid = mode === 'parked' || mode === 'hidden' || mode === 'edge' ? mode : 'open'
   storageSet(VIEW_MODE_KEY, valid)
   if (valid === 'hidden') storageSet(LEGACY_HIDDEN_KEY, '1')
   else storageSet(LEGACY_HIDDEN_KEY, null)
+}
+
+/** Vertical position (0..1 of viewport height) of the edge rail's top. */
+function loadEdgeY() {
+  const raw = storageGet(EDGE_Y_KEY)
+  if (raw === null) return EDGE_DEFAULT_Y
+  const ratio = Number(raw)
+  if (!isFinite(ratio)) return EDGE_DEFAULT_Y
+  return Math.min(Math.max(ratio, 0.04), 0.92)
+}
+
+function saveEdgeY(ratio) {
+  const value = Number(ratio)
+  storageSet(EDGE_Y_KEY, isFinite(value) ? String(Math.min(Math.max(value, 0.04), 0.92)) : String(EDGE_DEFAULT_Y))
 }
 
 /** Dock preference per browser: 'float' | 'sidebar'. */
@@ -185,6 +199,41 @@ function clampMini(pos) {
   const x = Math.min(Math.max(pos.x, 8), Math.max(8, window.innerWidth - MINI_SIZE - 8))
   const y = Math.min(Math.max(pos.y, 8), Math.max(8, window.innerHeight - MINI_SIZE - 8))
   return { x, y }
+}
+
+/**
+ * X coordinate where the edge rail is anchored: the sidebar's right edge, so the
+ * strip hangs OUTSIDE the sidebar and hangs over the main column's left margin.
+ * Returns 0 when the sidebar is a drawer overlay (narrow viewport) or cannot be
+ * measured — the rail then hugs the screen.
+ *
+ * The host writes `data-sidebar-collapsed` only while collapsed, so that
+ * attribute cannot be used to find the frame; the column class is stable.
+ */
+function sidebarRightEdge() {
+  try {
+    // Narrow viewports turn the sidebar into an overlay drawer: hug the screen.
+    if (window.innerWidth < 768) return 0
+    const columns = document.querySelectorAll('[class*="sidebarCol"]')
+    for (const column of columns) {
+      const rect = column.getBoundingClientRect()
+      if (rect.width > 0 && rect.right > 0 && rect.right < window.innerWidth) return Math.round(rect.right)
+    }
+  } catch (err) {
+    /* host sidebar not measurable */
+  }
+  return 0
+}
+
+function clampEdgeY(ratio) {
+  const min = 8
+  const max = Math.max(min, window.innerHeight - EDGE_H - 8)
+  return Math.min(Math.max(Math.round(window.innerHeight * ratio), min), max)
+}
+
+/** True when a dragged box at x is close enough to the sidebar edge to snap. */
+function nearSidebarEdge(x) {
+  return x - sidebarRightEdge() <= EDGE_SNAP
 }
 
 function sameLayout(a, b) {

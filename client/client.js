@@ -99,6 +99,7 @@ const LAYOUT_KEY = 'dsh.todoBoard.layout.v1'
 const VIEW_MODE_KEY = 'dsh.todoBoard.viewMode.v2'
 const DOCK_MODE_KEY = 'dsh.todoBoard.dockMode.v1'
 const MINI_POS_KEY = 'dsh.todoBoard.miniPos.v1'
+const EDGE_Y_KEY = 'dsh.todoBoard.edgeY.v1'
 const SECTIONS_KEY = 'dsh.todoBoard.sections.v1'
 const SKIN_KEY = 'dsh.todoBoard.skin.v1'
 const DENSITY_KEY = 'dsh.todoBoard.density.v1'
@@ -112,6 +113,16 @@ const DEFAULT_W = 392
 const PILL_H = 40
 const MINI_SIZE = 38
 const PARK_SLOP = 4
+
+/* Edge rail (4th view mode): a vertical strip parked against the host left
+   sidebar's right edge. Collapsed it shows only the stacked letters T/O/D/O;
+   hovering reveals the 1-line parked bar, clicking that bar opens the panel. */
+const EDGE_W = 20
+const EDGE_H = 74
+const EDGE_SNAP = 64
+const EDGE_HOT = 8
+const EDGE_LEAVE_MS = 300
+const EDGE_DEFAULT_Y = 0.42
 
 const QUICK_SCHEDULES = [
   { id: '30m', label: '+30分', compute: () => Date.now() + 30 * 60 * 1000 },
@@ -224,6 +235,12 @@ const Icons = {
     ]),
   collapseBar: (s = 14) =>
     svgIcon(s, [h('path', { key: 'p', d: 'M3.5 8h9' })], { strokeWidth: 1.9 }),
+  edgeRail: (s = 14) =>
+    svgIcon(s, [
+      h('rect', { key: 'r', x: 2.4, y: 2.8, width: 11.2, height: 10.4, rx: 2 }),
+      h('rect', { key: 'f', x: 3.4, y: 5.2, width: 2.4, height: 5.6, rx: 0.8, fill: 'currentColor', stroke: 'none' }),
+      h('path', { key: 'l', d: 'M8.6 6.2h3.6M8.6 8h3.6M8.6 9.8h3.6' }),
+    ]),
   miniDot: (s = 14) =>
     svgIcon(s, [
       h('path', { key: 'a', d: 'M4 4l3.5 3.5M7.5 4.5v3h-3' }),
@@ -344,6 +361,10 @@ const CSS = `
     --tb-row-py: 8px;
     --tb-fs: 13px;
     --tb-fs-sm: 11.5px;
+    /* Foreground for text/icons sitting on a saturated fill (blue / green /
+       amber). Light mode is white on #2f6bff; dark mode flips to near-black
+       because the accent itself becomes a bright blue. */
+    --tb-on-accent: #ffffff;
 
     position: fixed;
     top: 56px;
@@ -424,6 +445,44 @@ const CSS = `
     --tb-fs: 12px;
     --tb-fs-sm: 11px;
     --tb-radius: 12px;
+  }
+
+  /* --- Dark parity (DSH 0.2.2) ---
+     Two DSH dark-mode facts broke this panel:
+       1. '--dsw-alias-brand-primary' resolves to neutral-bluish-50 (#f9fafb),
+          i.e. WHITE, so every 'background: var(--tb-blue)' became a white fill
+          under a hard-coded #ffffff foreground -> 1.04:1, an invisible button.
+       2. '--dsw-alias-bg-overlay' resolves to #61666b (mid grey) while
+          '--dsw-alias-bg-layer-1' is #232324, so a mid-grey card carried near
+          black wells and '--tb-dim' text sat at 3.85:1 on its own surface.
+     Fix: bind the accent to '--dsw-alias-link' (a real blue in both themes),
+     give saturated fills '--tb-on-accent', build '--tb-blue-wash' by mixing
+     into the surface instead of 'transparent', and rebuild the surface ramp
+     as well(mist) < card(paper) < raised(haze). */
+  :is(body, html)[data-ds-dark-theme] .dshtb-root:not([data-dshtb-skin="light"]) {
+    --tb-paper: var(--dsw-alias-bg-layer-1, #232324);
+    --tb-mist: var(--dsw-alias-bg-base, #151517);
+    --tb-haze: var(--dsw-alias-bg-layer-2, #2c2c2e);
+    --tb-line: var(--dsw-alias-border-l2, #ffffff1f);
+    --tb-edge: var(--dsw-alias-border-l3, #ffffff29);
+    --tb-ink: var(--dsw-alias-label-primary, #f9fafb);
+    --tb-dim: var(--dsw-alias-label-secondary, #cfd3d6);
+    --tb-faint: var(--dsw-alias-label-tertiary, #adb2b8);
+    --tb-blue: var(--dsw-alias-link, #7aaaff);
+    --tb-blue-deep: color-mix(in oklab, var(--tb-blue) 82%, var(--tb-ink));
+    --tb-blue-wash: color-mix(in oklab, var(--tb-blue) 20%, var(--tb-paper));
+    --tb-on-accent: #0b1014;
+    --tb-ring: color-mix(in oklab, var(--tb-blue) 42%, transparent);
+    --tb-shadow: 0 18px 46px -18px rgba(0, 0, 0, .62), 0 2px 8px -2px rgba(0, 0, 0, .42);
+    --tb-lift: 0 1px 2px rgba(0, 0, 0, .55);
+  }
+
+  /* Docked into the right sidebar: hug the shell surface, keep wells one step
+     deeper than the panel so inputs still read as inset. */
+  :is(body, html)[data-ds-dark-theme] .dshtb-root[data-dshtb-docked="true"]:not([data-dshtb-skin="light"]) {
+    --tb-paper: var(--dsw-alias-bg-base, #151517);
+    --tb-mist: var(--dsw-static-neutral-bluish-1000, #0f1115);
+    --tb-haze: var(--dsw-alias-bg-layer-3, #353638);
   }
 }
 
@@ -646,7 +705,7 @@ const CSS = `
     border: 0;
     border-radius: 9px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     cursor: pointer;
     display: inline-grid;
     place-items: center;
@@ -857,7 +916,7 @@ const CSS = `
   .dshtb-qbtn-act.primary {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
 
   .dshtb-qbtn-act.paused {
@@ -1233,7 +1292,7 @@ const CSS = `
   .dshtb-btn-sm.primary {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
 
   .dshtb-whenpop {
@@ -1345,8 +1404,9 @@ const CSS = `
     margin: 6px var(--tb-pad-x);
     padding: 7px 10px;
     border-radius: 9px;
-    background: var(--tb-ink);
-    color: var(--tb-paper);
+    background: var(--tb-haze);
+    color: var(--tb-ink);
+    border: 1px solid var(--tb-line);
     font-size: 12px;
     box-shadow: var(--tb-lift);
     flex-shrink: 0;
@@ -1360,7 +1420,7 @@ const CSS = `
     border: 0;
     border-radius: 6px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
@@ -1459,12 +1519,12 @@ const CSS = `
     padding: 0 5px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font: 700 10px/1 ${MONO};
     display: inline-grid;
     place-items: center;
   }
-  .dshtb-badge.warn { background: var(--tb-amber); color: #ffffff; }
+  .dshtb-badge.warn { background: var(--tb-amber); color: var(--tb-on-accent); }
 
   /* Issue #5: Hidden corner mini-dot (38x38) */
   .dshtb-mini {
@@ -1495,7 +1555,7 @@ const CSS = `
     padding: 0 4px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font: 700 10px/1 ${MONO};
     display: grid;
     place-items: center;
@@ -1503,6 +1563,153 @@ const CSS = `
   }
 
   .dshtb-mini-badge.warn { background: var(--tb-amber); }
+
+  /* Edge rail (4th view mode): vertical strip hugging the left sidebar edge */
+  .dshtb-edge {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+  }
+
+  /* Hover target: the rail's 20px footprint. It stays pointer-events:none so the
+     parked bar underneath keeps receiving clicks; hover tracking is done on the
+     wrapper by geometry (see the board's pointermove listener), not by CSS. */
+  .dshtb-edge-hot {
+    position: relative;
+    width: ${EDGE_W}px;
+    height: ${EDGE_H}px;
+    flex: none;
+    pointer-events: none;
+  }
+
+  /* The rail itself accepts its own pointer events. */
+  .dshtb-edge-rail {
+    pointer-events: auto;
+  }
+
+  .dshtb-edge-hot::before {
+    content: "";
+    position: absolute;
+    top: -${EDGE_HOT}px;
+    bottom: -${EDGE_HOT}px;
+    left: 0;
+    right: -${EDGE_HOT}px;
+    transition: right .16s ease-out;
+  }
+
+  /* Expanded: extend the invisible hit area over the whole parked bar. */
+  .dshtb-edge.on .dshtb-edge-hot::before {
+    right: -340px;
+  }
+
+  .dshtb-edge-rail {
+    position: relative;
+    width: ${EDGE_W}px;
+    height: ${EDGE_H}px;
+    padding: 0;
+    border: 1px solid var(--tb-edge);
+    border-radius: 0 8px 8px 0;
+    border-left: 0;
+    background: var(--tb-paper);
+    color: var(--tb-blue);
+    box-shadow: var(--tb-shadow);
+    cursor: pointer;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: width .14s ease-out, opacity .1s ease-out, border-color .14s;
+  }
+
+  /* Hovered: the strip itself gives way — the parked bar takes over its spot. */
+  .dshtb-edge.on .dshtb-edge-rail {
+    width: 0;
+    opacity: 0;
+    border-width: 0;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .dshtb-edge-letters {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .dshtb-edge-ch {
+    font: 700 10px/1 ${MONO};
+    color: var(--tb-blue);
+  }
+
+  .dshtb-edge-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--tb-blue);
+    color: var(--tb-on-accent);
+    font: 700 9px/1 ${MONO};
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 0 2px var(--tb-paper);
+  }
+
+  .dshtb-edge-badge.warn { background: var(--tb-amber); }
+
+  .dshtb-edge-pill {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: ${PILL_H - 8}px;
+    max-width: 0;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    border: 1px solid var(--tb-edge);
+    border-radius: 0 999px 999px 0;
+    background: var(--tb-paper);
+    color: var(--tb-ink);
+    box-shadow: var(--tb-shadow);
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    text-align: left;
+    white-space: nowrap;
+    transition: max-width .16s ease-out, opacity .12s ease-out, padding .16s ease-out;
+  }
+
+  .dshtb-edge.on .dshtb-edge-pill {
+    max-width: 320px;
+    padding: 0 14px 0 10px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .dshtb-edge-pill .lbl { font: 700 11px/1 ${MONO}; color: var(--tb-blue); }
+  .dshtb-edge-pill .next {
+    min-width: 0;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--tb-dim);
+  }
 
   /* Settings view */
   .dshtb-settingsview {
@@ -1668,7 +1875,7 @@ const CSS = `
   .dshtb-fchip.on { background: var(--tb-blue-wash); color: var(--tb-blue-deep); font-weight: 600; }
 
   .dshtb-qbtn-act:hover:not(:disabled) { border-color: var(--tb-blue); color: var(--tb-blue); }
-  .dshtb-qbtn-act.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: #ffffff; }
+  .dshtb-qbtn-act.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: var(--tb-on-accent); }
   .dshtb-qbtn-act:disabled { opacity: .45; cursor: not-allowed; }
 
   .dshtb-sect:hover { color: var(--tb-blue-deep); }
@@ -1707,7 +1914,7 @@ const CSS = `
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
     font-size: 10px;
     font-weight: 600;
     pointer-events: none;
@@ -1719,12 +1926,12 @@ const CSS = `
   .dshtb-cb.ai.on {
     background: var(--tb-blue);
     border-color: var(--tb-blue);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
   .dshtb-cb.me.on {
     background: var(--tb-green);
     border-color: var(--tb-green);
-    color: #ffffff;
+    color: var(--tb-on-accent);
   }
   .dshtb-cb.on { animation: dshtb-pop .16s ease-out; }
   @keyframes dshtb-pop {
@@ -1733,7 +1940,7 @@ const CSS = `
     100% { transform: scale(1); }
   }
 
-  .dshtb-verify-cta:hover { background: var(--tb-green); color: #ffffff; }
+  .dshtb-verify-cta:hover { background: var(--tb-green); color: var(--tb-on-accent); }
   button.dshtb-chip:hover:not(:disabled) { background: var(--tb-haze); color: var(--tb-ink); }
   .dshtb-ic:hover:not(:disabled) { background: var(--tb-paper); color: var(--tb-ink); }
   .dshtb-ic:disabled { opacity: .38; cursor: not-allowed; }
@@ -1743,11 +1950,14 @@ const CSS = `
   .dshtb-link:hover { background: var(--tb-haze); color: var(--tb-blue-deep); }
   .dshtb-resize:hover { opacity: 1; color: var(--tb-blue); }
   .dshtb-mini:hover { transform: scale(1.06); border-color: var(--tb-blue); }
+  .dshtb-edge-rail:hover { border-color: var(--tb-blue); }
+  .dshtb-edge.on .dshtb-edge-rail { border-color: var(--tb-blue); }
+  .dshtb-edge-pill:hover { background: var(--tb-haze); }
   .dshtb-logbar button.on { background: var(--tb-blue-wash); color: var(--tb-blue-deep); }
   .dshtb-logbar button:hover:not(.on) { color: var(--tb-ink); }
   .dshtb-logrow:hover { background: var(--tb-haze); }
   .dshtb-btn-sm:hover:not(:disabled) { border-color: var(--tb-blue); color: var(--tb-ink); }
-  .dshtb-btn-sm.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: #ffffff; }
+  .dshtb-btn-sm.primary:hover:not(:disabled) { background: var(--tb-blue-deep); color: var(--tb-on-accent); }
   .dshtb-btn-sm:disabled { opacity: .45; cursor: not-allowed; }
 
   /* Touch devices: reveal row actions and drag grips without requiring hover */
@@ -1769,6 +1979,8 @@ const CSS = `
     .dshtb-card,
     .dshtb-pill-wrap,
     .dshtb-mini,
+    .dshtb-edge-rail,
+    .dshtb-edge-pill,
     .dshtb-menu { border: 1.5px solid CanvasText; }
     .dshtb-cb.ai.on,
     .dshtb-cb.me.on { background: Highlight; border-color: Highlight; color: HighlightText; forced-color-adjust: none; }
@@ -1828,19 +2040,33 @@ function saveDensity(id) {
   storageSet(DENSITY_KEY, isDensity(id) ? id : 'comfortable')
 }
 
-/** View mode for floating panel: 'open' | 'parked' | 'hidden' (Issue #5). */
+/** View mode for floating panel: 'open' | 'parked' | 'hidden' | 'edge'. */
 function loadViewMode() {
   const raw = storageGet(VIEW_MODE_KEY)
-  if (raw === 'open' || raw === 'parked' || raw === 'hidden') return raw
+  if (raw === 'open' || raw === 'parked' || raw === 'hidden' || raw === 'edge') return raw
   if (storageGet(LEGACY_HIDDEN_KEY) === '1' || storageGet(LEGACY_HIDDEN_KEY) === 'true') return 'hidden'
   return 'open'
 }
 
 function saveViewMode(mode) {
-  const valid = mode === 'parked' || mode === 'hidden' ? mode : 'open'
+  const valid = mode === 'parked' || mode === 'hidden' || mode === 'edge' ? mode : 'open'
   storageSet(VIEW_MODE_KEY, valid)
   if (valid === 'hidden') storageSet(LEGACY_HIDDEN_KEY, '1')
   else storageSet(LEGACY_HIDDEN_KEY, null)
+}
+
+/** Vertical position (0..1 of viewport height) of the edge rail's top. */
+function loadEdgeY() {
+  const raw = storageGet(EDGE_Y_KEY)
+  if (raw === null) return EDGE_DEFAULT_Y
+  const ratio = Number(raw)
+  if (!isFinite(ratio)) return EDGE_DEFAULT_Y
+  return Math.min(Math.max(ratio, 0.04), 0.92)
+}
+
+function saveEdgeY(ratio) {
+  const value = Number(ratio)
+  storageSet(EDGE_Y_KEY, isFinite(value) ? String(Math.min(Math.max(value, 0.04), 0.92)) : String(EDGE_DEFAULT_Y))
 }
 
 /** Dock preference per browser: 'float' | 'sidebar'. */
@@ -1967,6 +2193,41 @@ function clampMini(pos) {
   const x = Math.min(Math.max(pos.x, 8), Math.max(8, window.innerWidth - MINI_SIZE - 8))
   const y = Math.min(Math.max(pos.y, 8), Math.max(8, window.innerHeight - MINI_SIZE - 8))
   return { x, y }
+}
+
+/**
+ * X coordinate where the edge rail is anchored: the sidebar's right edge, so the
+ * strip hangs OUTSIDE the sidebar and hangs over the main column's left margin.
+ * Returns 0 when the sidebar is a drawer overlay (narrow viewport) or cannot be
+ * measured — the rail then hugs the screen.
+ *
+ * The host writes `data-sidebar-collapsed` only while collapsed, so that
+ * attribute cannot be used to find the frame; the column class is stable.
+ */
+function sidebarRightEdge() {
+  try {
+    // Narrow viewports turn the sidebar into an overlay drawer: hug the screen.
+    if (window.innerWidth < 768) return 0
+    const columns = document.querySelectorAll('[class*="sidebarCol"]')
+    for (const column of columns) {
+      const rect = column.getBoundingClientRect()
+      if (rect.width > 0 && rect.right > 0 && rect.right < window.innerWidth) return Math.round(rect.right)
+    }
+  } catch (err) {
+    /* host sidebar not measurable */
+  }
+  return 0
+}
+
+function clampEdgeY(ratio) {
+  const min = 8
+  const max = Math.max(min, window.innerHeight - EDGE_H - 8)
+  return Math.min(Math.max(Math.round(window.innerHeight * ratio), min), max)
+}
+
+/** True when a dragged box at x is close enough to the sidebar edge to snap. */
+function nearSidebarEdge(x) {
+  return x - sidebarRightEdge() <= EDGE_SNAP
 }
 
 function sameLayout(a, b) {
@@ -2179,7 +2440,110 @@ function readImageFile(file) {
 }
 
 // ===== 06-components-chrome.js =====
-// Floating chrome components: MiniDot (Issue #5), ParkedPill, UndoToast, Lightbox.
+// Floating chrome components: MiniDot (Issue #5), ParkedPill, EdgeRail, UndoToast, Lightbox.
+
+/**
+ * Vertical strip parked against the host left sidebar's right edge.
+ *
+ * Collapsed: only the stacked letters T/O/D/O plus an open-count badge.
+ * Hover (rail body or its hot zone): the 1-line parked bar slides out to the
+ * right; leaving that zone collapses it again. Dragging the rail off the edge
+ * hands the board back to the free-floating parked bar.
+ */
+function EdgeRail(props) {
+  const {
+    openCount,
+    awaitingVerify,
+    nextTitle,
+    emptyText,
+    skin,
+    density,
+    edgeX,
+    edgeY,
+    expanded,
+    rootRef,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onRailClick,
+    onClick,
+    onPillPointerDown,
+    onPillPointerMove,
+    onPillPointerUp,
+  } = props
+
+  const titleText =
+    'TODO 板（已贴边）· 鼠标靠近展开停靠条 · 拖动可移开\n' +
+    '未验收 ' + openCount + (awaitingVerify > 0 ? ' · 待验 ' + awaitingVerify : '') +
+    (nextTitle ? '\n下一条：' + nextTitle : '\n' + emptyText)
+
+  const letters = ['T', 'O', 'D', 'O'].map((ch, i) =>
+    h('span', { key: 'l' + i, className: 'dshtb-edge-ch' }, ch),
+  )
+
+  return h(
+    'div',
+    {
+      className: 'dshtb-root',
+      'data-dshtb-skin': skin,
+      'data-dshtb-density': density,
+      ref: rootRef,
+      style: { left: edgeX + 'px', top: edgeY + 'px', right: 'auto', bottom: 'auto', width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none' },
+    },
+    h(
+      'div',
+      { className: 'dshtb-edge' + (expanded ? ' on' : '') },
+      // Hover is tracked geometrically on document pointermove (rail ∪ bar), so
+      // this wrapper carries no enter/leave handlers — it only hosts the rail.
+      h(
+        'div',
+        { className: 'dshtb-edge-hot' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dshtb-edge-rail',
+            title: titleText,
+            'aria-label': 'TODO 板（已贴边）· 未验收 ' + openCount + ' 条',
+            'aria-expanded': expanded ? 'true' : 'false',
+            onPointerDown,
+            onPointerMove,
+            onPointerUp,
+            onPointerCancel: onPointerUp,
+            onClick: onRailClick,
+          },
+          h('span', { className: 'dshtb-edge-letters' }, letters),
+          openCount > 0
+            ? h(
+                'span',
+                { className: 'dshtb-edge-badge' + (awaitingVerify > 0 ? ' warn' : '') },
+                openCount > 99 ? '99+' : String(openCount),
+              )
+            : null,
+        ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshtb-edge-pill',
+          title: 'TODO 板 · 点击展开面板 · 拖动移开',
+          'aria-label': '展开 TODO 板面板',
+          tabIndex: expanded ? 0 : -1,
+          onPointerDown: onPillPointerDown,
+          onPointerMove: onPillPointerMove,
+          onPointerUp: onPillPointerUp,
+          onPointerCancel: onPillPointerUp,
+          onClick,
+        },
+        h('span', { className: 'lbl' }, 'TODO'),
+        h('span', { className: 'dshtb-badge' + (awaitingVerify > 0 ? ' warn' : '') }, String(openCount)),
+        h('span', { className: 'next' }, nextTitle ? '下一条 · ' + nextTitle : emptyText),
+        awaitingVerify > 0 ? h('span', { className: 'dshtb-badge warn' }, '待验 ' + awaitingVerify) : null,
+      ),
+    ),
+  )
+}
 
 function MiniDot(props) {
   const {
@@ -2324,6 +2688,7 @@ function ParkedPill(props) {
     onPointerUp,
     onClick,
     onHideToMini,
+    onPinEdge,
   } = props
 
   const rootStyle =
@@ -2369,6 +2734,17 @@ function ParkedPill(props) {
         h('span', { className: 'dshtb-badge' + (awaitingVerify > 0 ? ' warn' : '') }, String(openCount)),
         h('span', { className: 'next' }, nextTitle ? '下一条 · ' + nextTitle : emptyText),
         awaitingVerify > 0 ? h('span', { className: 'dshtb-badge warn' }, '待验 ' + awaitingVerify) : null,
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshtb-toolbtn dshtb-pin-left',
+          title: '贴到左侧栏',
+          'aria-label': '贴到左侧栏',
+          onClick: onPinEdge,
+        },
+        Icons.edgeRail(13),
       ),
       h(
         'button',
@@ -3905,9 +4281,17 @@ function TodoBoard(props) {
   const initial = React.useState(initialGeometry)[0]
   const [layout, setLayout] = React.useState(initial.clamped)
   const [miniPos, setMiniPos] = React.useState(loadMiniPos)
+  const [edgeX, setEdgeX] = React.useState(sidebarRightEdge)
+  const [edgeY, setEdgeY] = React.useState(() => clampEdgeY(loadEdgeY()))
+  const [edgePeek, setEdgePeek] = React.useState(false)
   const preferredRef = React.useRef(initial.preferred)
   const layoutRef = React.useRef(initial.clamped)
   const miniPosRef = React.useRef(miniPos)
+  const edgeYRef = React.useRef(edgeY)
+  const edgeDragRef = React.useRef(null)
+  const edgePillDragRef = React.useRef(null)
+  const edgeRootRef = React.useRef(null)
+  const edgeLeaveTimerRef = React.useRef(null)
   const dragRef = React.useRef(null)
   const parkRef = React.useRef(null)
   const pillRef = React.useRef(null)
@@ -3967,6 +4351,7 @@ function TodoBoard(props) {
     const onShortcut = () => {
       if (docked) return
       setViewModeState((cur) => {
+        // From the edge rail the shortcut jumps straight to the full panel.
         const next = cur === 'open' ? 'hidden' : 'open'
         saveViewMode(next)
         return next
@@ -4213,6 +4598,315 @@ function TodoBoard(props) {
     miniPosRef.current = miniPos
   }, [miniPos])
 
+  // Edge rail: follow the host left sidebar's right edge live (resize, collapse
+  // animation, drawer toggles) without ever touching the host's own state.
+  React.useEffect(() => {
+    if (docked) return
+    let frame = null
+    let observer = null
+    let watched = null
+    let pollTimer = null
+    const sync = () => {
+      frame = null
+      const next = sidebarRightEdge()
+      setEdgeX((cur) => (cur === next ? cur : next))
+      setEdgeY((cur) => {
+        const clamped = clampEdgeY(loadEdgeY())
+        return clamped === cur ? cur : clamped
+      })
+    }
+    const schedule = () => {
+      if (frame !== null) return
+      frame = window.requestAnimationFrame(sync)
+    }
+    // Observe the sidebar column itself: the host animates grid-template-columns
+    // on the app frame, which never resizes documentElement, so watching the
+    // root would miss every collapse/expand. Re-bind when the column is replaced.
+    const bind = () => {
+      const column = document.querySelector('[class*="sidebarCol"]')
+      if (column === watched) return
+      if (observer !== null) observer.disconnect()
+      watched = column
+      if (column !== null && typeof ResizeObserver === 'function') {
+        observer = new ResizeObserver(schedule)
+        observer.observe(column)
+      }
+      schedule()
+    }
+    bind()
+    // Cheap fallback for a column that is swapped out while the observer holds
+    // the old node (host re-mount on drawer change).
+    pollTimer = window.setInterval(bind, 800)
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', schedule)
+      if (pollTimer !== null) window.clearInterval(pollTimer)
+      if (observer !== null) observer.disconnect()
+    }
+  }, [docked])
+
+  // Edge rail hover: reveal the 1-line bar on enter, collapse it once the
+  // pointer leaves the UNION of rail + bar. Geometry (not pointerenter/leave on
+  // a wrapper) is the only reliable way here: the bar is absolutely positioned,
+  // so any wrapper that contains both would also swallow the bar's clicks.
+  function clearEdgeLeave() {
+    if (edgeLeaveTimerRef.current !== null) {
+      window.clearTimeout(edgeLeaveTimerRef.current)
+      edgeLeaveTimerRef.current = null
+    }
+  }
+
+  function peekEdge(on) {
+    clearEdgeLeave()
+    if (on) {
+      setEdgePeek(true)
+      return
+    }
+    edgeLeaveTimerRef.current = window.setTimeout(() => {
+      edgeLeaveTimerRef.current = null
+      setEdgePeek(false)
+    }, EDGE_LEAVE_MS)
+  }
+
+  // Document-level pointer tracking while the rail is mounted.
+  React.useEffect(() => {
+    if (docked || viewMode !== 'edge') return
+    const onMove = (event) => {
+      const root = edgeRootRef.current
+      if (root === null) return
+      const rail = root.querySelector('.dshtb-edge-rail')
+      const pill = root.querySelector('.dshtb-edge-pill')
+      const boxes = [rail, pill].filter((el) => el !== null).map((el) => el.getBoundingClientRect())
+      if (boxes.length === 0) return
+      // Union of rail + bar, padded by EDGE_HOT vertically.
+      let left = Infinity
+      let right = -Infinity
+      let top = Infinity
+      let bottom = -Infinity
+      for (const box of boxes) {
+        if (box.width === 0) continue
+        left = Math.min(left, box.left)
+        right = Math.max(right, box.right)
+        top = Math.min(top, box.top)
+        bottom = Math.max(bottom, box.bottom)
+      }
+      if (left === Infinity) return
+      const inside =
+        event.clientX >= left - EDGE_HOT &&
+        event.clientX <= right + EDGE_HOT &&
+        event.clientY >= top - EDGE_HOT &&
+        event.clientY <= bottom + EDGE_HOT
+      peekEdge(inside)
+    }
+    document.addEventListener('pointermove', onMove, { passive: true })
+    return () => {
+      document.removeEventListener('pointermove', onMove)
+      clearEdgeLeave()
+    }
+  }, [docked, viewMode])
+
+  React.useEffect(() => {
+    return () => clearEdgeLeave()
+  }, [])
+
+  // Edge rail drag: pull it off the sidebar edge to hand the board back to the
+  // free-floating parked bar; a plain click on the revealed bar opens the panel.
+  function beginEdgeDrag(event) {
+    if (event.button !== 0) return
+    clearEdgeLeave()
+    edgeDragRef.current = {
+      active: true,
+      moved: false,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originY: edgeYRef.current,
+    }
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch (err) {
+        /* ignore in synthetic environments */
+      }
+    }
+  }
+
+  function moveEdgeDrag(event) {
+    const drag = edgeDragRef.current
+    if (drag === null || !drag.active || drag.pointerId !== event.pointerId) return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved) {
+      if (Math.abs(dx) < PARK_SLOP && Math.abs(dy) < PARK_SLOP) return
+      drag.moved = true
+    }
+    // Vertical-only while still pinned to the edge; horizontal travel is what
+    // tears the rail off, handled on pointer release.
+    const nextY = Math.min(
+      Math.max(drag.originY + dy, 8),
+      Math.max(8, window.innerHeight - EDGE_H - 8),
+    )
+    edgeYRef.current = nextY
+    setEdgeY(nextY)
+  }
+
+  function endEdgeDrag(event) {
+    const drag = edgeDragRef.current
+    if (drag === null || !drag.active) return
+    drag.active = false
+    if (!drag.moved) return
+    const dx = event.clientX - drag.startX
+    saveEdgeY(edgeYRef.current / Math.max(1, window.innerHeight))
+    if (dx > EDGE_SNAP) {
+      const target = clampParked(
+        { x: edgeX + dx, y: edgeYRef.current, w: null, h: null },
+        { width: Math.min(DEFAULT_W, window.innerWidth - 16), height: PILL_H },
+      )
+      preferredRef.current = target
+      layoutRef.current = target
+      setLayout(target)
+      saveLayout(target)
+      setViewMode('parked')
+    }
+  }
+
+  // Clicking the rail opens the full panel directly; a click that follows a real
+  // drag is swallowed so a drag never opens it by accident.
+  function edgeRailClick() {
+    const drag = edgeDragRef.current
+    if (drag !== null && drag.moved) {
+      drag.moved = false
+      return
+    }
+    setViewMode('open')
+  }
+
+  /**
+   * Collapse to the 1-line bar. The bar is clamped so it never starts left of
+   * the sidebar edge, and a board that is already hugging the edge folds into
+   * the rail instead of a bar that overlaps the sidebar.
+   */
+  function foldToParked() {
+    const edge = sidebarRightEdge()
+    const current = layoutRef.current
+    const width = Math.min(DEFAULT_W, Math.max(0, window.innerWidth - 16))
+    if (current !== null && nearSidebarEdge(current.x)) {
+      snapToEdge(current.y + 24)
+      return
+    }
+    const next = clampParked(
+      {
+        x: current !== null ? Math.max(current.x, edge) : edge + 16,
+        y: current !== null ? current.y : Math.max(8, window.innerHeight * EDGE_DEFAULT_Y),
+        w: null,
+        h: null,
+      },
+      { width, height: PILL_H },
+    )
+    preferredRef.current = next
+    layoutRef.current = next
+    setLayout(next)
+    saveLayout(next)
+    setViewMode('parked')
+  }
+
+  /** Explicit entry point: shrink the board straight into the edge rail. */
+  function pinToEdge() {
+    snapToEdge(layoutRef.current !== null ? layoutRef.current.y + 24 : window.innerHeight * EDGE_DEFAULT_Y)
+  }
+
+  /**
+   * Collapse into the edge rail at a given vertical seed. Always re-measures the
+   * sidebar edge — a stale edgeX would leave the rail floating where the dragged
+   * panel/bar used to be instead of against the sidebar.
+   */
+  function snapToEdge(seedY) {
+    setEdgeX(sidebarRightEdge())
+    setEdgeY(clampEdgeY(seedY / Math.max(1, window.innerHeight)))
+    setEdgePeek(false)
+    setViewMode('edge')
+  }
+
+  // Dragging the expanded bar itself tears it off the edge: past the slop it
+  // becomes a free-floating parked bar that follows the pointer, and releasing
+  // saves that geometry. A drag never counts as a click.
+  function beginPillDrag(event) {
+    if (event.button !== 0) return
+    clearEdgeLeave()
+    const rect = event.currentTarget.getBoundingClientRect()
+    edgePillDragRef.current = {
+      active: true,
+      moved: false,
+      pending: null,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+    }
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch (err) {
+        /* ignore in synthetic environments */
+      }
+    }
+  }
+
+  function movePillDrag(event) {
+    const drag = edgePillDragRef.current
+    if (drag === null || !drag.active || drag.pointerId !== event.pointerId) return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved) {
+      if (Math.abs(dx) < PARK_SLOP && Math.abs(dy) < PARK_SLOP) return
+      drag.moved = true
+    }
+    // Stay in edge mode for the whole drag: switching to `parked` mid-gesture
+    // unmounts this button, so the pointer capture and these handlers die and
+    // the bar freezes after the first move. The mode flips on release instead.
+    drag.pending = clampParked(
+      { x: drag.originX + dx, y: drag.originY + dy, w: null, h: null },
+      { width: drag.width, height: drag.height },
+    )
+    setEdgeX(drag.pending.x)
+    setEdgeY(drag.pending.y)
+  }
+
+  function endPillDrag() {
+    const drag = edgePillDragRef.current
+    if (drag === null || !drag.active) return
+    drag.active = false
+    if (!drag.moved) return
+    const target = drag.pending !== null ? drag.pending : null
+    clearEdgeLeave()
+    setEdgePeek(false)
+    if (target !== null) {
+      preferredRef.current = target
+      layoutRef.current = target
+      setLayout(target)
+      saveLayout(target)
+      // Released near the sidebar again: stay collapsed as the edge rail.
+      if (nearSidebarEdge(target.x)) {
+        snapToEdge(target.y + 16)
+        return
+      }
+    }
+    setViewMode('parked')
+  }
+
+  /** A click that follows a real bar drag must not open the panel. */
+  function pillClick() {
+    const drag = edgePillDragRef.current
+    if (drag !== null && drag.moved) {
+      drag.moved = false
+      return
+    }
+    setViewMode('open')
+  }
   // Floating drag / resize handlers
   function applyLayout(next) {
     const clamped = clampLayout(next)
@@ -4274,8 +4968,16 @@ function TodoBoard(props) {
 
   function endPointer() {
     if (dragRef.current === null) return
+    const drag = dragRef.current
     dragRef.current = null
     saveLayout(layoutRef.current)
+    // Dropped close to the host left sidebar's edge: collapse into the edge rail.
+    // Only a real drag may snap — a press without movement (e.g. the reclamp
+    // effect firing on resize) leaves the view mode untouched.
+    const moved = Math.abs(drag.origin.x - layoutRef.current.x) > 0 || Math.abs(drag.origin.y - layoutRef.current.y) > 0
+    if (moved && layoutRef.current !== null && nearSidebarEdge(layoutRef.current.x)) {
+      snapToEdge(layoutRef.current.y + 24)
+    }
   }
 
   function resetLayout() {
@@ -4334,7 +5036,13 @@ function TodoBoard(props) {
     const drag = parkRef.current
     if (drag === null || !drag.active) return
     drag.active = false
-    if (drag.moved) saveLayout(layoutRef.current)
+    if (drag.moved) {
+      saveLayout(layoutRef.current)
+      // Parked bar dropped near the sidebar edge snaps into the edge rail.
+      if (layoutRef.current !== null && nearSidebarEdge(layoutRef.current.x)) {
+        snapToEdge(layoutRef.current.y + 16)
+      }
+    }
   }
 
   function unparkOnClick() {
@@ -4587,6 +5295,32 @@ function TodoBoard(props) {
   }
 
   // Floating-only collapsed modes (Issue #5: hidden corner mini-dot + parked 1-line bar)
+  if (!docked && viewMode === 'edge') {
+    const nextTodo = allOpenInScope.find((t) => !t.aiDone)
+    const emptyText =
+      filter === 'session' ? '当前会话已清空' : filter === 'dir' ? '当前目录已清空' : '没有未完成待办'
+    return h(EdgeRail, {
+      openCount,
+      awaitingVerify,
+      nextTitle: nextTodo ? nextTodo.title : '',
+      emptyText,
+      skin,
+      density,
+      edgeX,
+      edgeY,
+      expanded: edgePeek,
+      rootRef: edgeRootRef,
+      onPointerDown: beginEdgeDrag,
+      onPointerMove: moveEdgeDrag,
+      onPointerUp: endEdgeDrag,
+      onRailClick: edgeRailClick,
+      onClick: pillClick,
+      onPillPointerDown: beginPillDrag,
+      onPillPointerMove: movePillDrag,
+      onPillPointerUp: endPillDrag,
+    })
+  }
+
   if (!docked && viewMode === 'hidden') {
     const nextTodo = allOpenInScope.find((t) => !t.aiDone)
     return h(MiniDot, {
@@ -4624,6 +5358,7 @@ function TodoBoard(props) {
       onPointerUp: endParkDrag,
       onClick: unparkOnClick,
       onHideToMini: () => setViewMode('hidden'),
+      onPinEdge: pinToEdge,
     })
   }
 
@@ -4758,9 +5493,22 @@ function TodoBoard(props) {
                   className: 'dshtb-toolbtn dshtb-fold',
                   title: '折叠为一行停靠条',
                   'aria-label': '折叠为一行停靠条',
-                  onClick: () => setViewMode('parked'),
+                  onClick: foldToParked,
                 },
                 Icons.collapseBar(14),
+              )
+            : null,
+          !docked
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshtb-toolbtn dshtb-pin-left',
+                  title: '贴到左侧栏（收成竖条，鼠标靠近展开）',
+                  'aria-label': '贴到左侧栏',
+                  onClick: () => pinToEdge(),
+                },
+                Icons.edgeRail(14),
               )
             : null,
           !docked

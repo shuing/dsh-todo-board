@@ -91,6 +91,7 @@ const LAYOUT_KEY = 'dsh.todoBoard.layout.v1'
 const VIEW_MODE_KEY = 'dsh.todoBoard.viewMode.v2'
 const DOCK_MODE_KEY = 'dsh.todoBoard.dockMode.v1'
 const MINI_POS_KEY = 'dsh.todoBoard.miniPos.v1'
+const EDGE_Y_KEY = 'dsh.todoBoard.edgeY.v1'
 const SECTIONS_KEY = 'dsh.todoBoard.sections.v1'
 const SKIN_KEY = 'dsh.todoBoard.skin.v1'
 const DENSITY_KEY = 'dsh.todoBoard.density.v1'
@@ -104,6 +105,16 @@ const DEFAULT_W = 392
 const PILL_H = 40
 const MINI_SIZE = 38
 const PARK_SLOP = 4
+
+/* Edge rail (4th view mode): a vertical strip parked against the host left
+   sidebar's right edge. Collapsed it shows only the stacked letters T/O/D/O;
+   hovering reveals the 1-line parked bar, clicking that bar opens the panel. */
+const EDGE_W = 20
+const EDGE_H = 74
+const EDGE_SNAP = 64
+const EDGE_HOT = 8
+const EDGE_LEAVE_MS = 300
+const EDGE_DEFAULT_Y = 0.42
 
 const QUICK_SCHEDULES = [
   { id: '30m', label: '+30分', compute: () => Date.now() + 30 * 60 * 1000 },
